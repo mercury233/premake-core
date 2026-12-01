@@ -174,6 +174,292 @@
 		test.isequal({}, stackflags(clang.getcxxflags(cfg)))
 	end
 
+
+--
+-- Helpers for the standard library selection tests.
+--
+
+	local function stdlibflags(flags)
+		local found = {}
+		for _, flag in ipairs(flags) do
+			if flag:find("-stdlib=", 1, true) then
+				table.insert(found, flag)
+			end
+		end
+		return found
+	end
+
+	local function checkstl(value, flag)
+		stl(value)
+		prepare()
+		test.isequal({ flag }, stdlibflags(clang.getcxxflags(cfg)))
+		test.isequal({ flag }, stdlibflags(clang.getldflags(cfg)))
+	end
+
+	local function checkignoredstl(value)
+		stl(value)
+		prepare()
+		test.isequal({}, stdlibflags(clang.getcxxflags(cfg)))
+		test.isequal({}, stdlibflags(clang.getldflags(cfg)))
+	end
+
+
+--
+-- gnu selects libstdc++ for C++ compilation and linking.
+--
+
+	function suite.stdlibflags_onStlGnu()
+		checkstl("gnu", "-stdlib=libstdc++")
+	end
+
+
+--
+-- libc++ selects libc++ for C++ compilation and linking.
+--
+
+	function suite.stdlibflags_onStlLibcxx()
+		checkstl("libc++", "-stdlib=libc++")
+	end
+
+
+--
+-- Unset emits no selector flag.
+--
+
+	function suite.stdlibflags_onStlUnset()
+		prepare()
+		test.isequal({}, stdlibflags(clang.getcxxflags(cfg)))
+		test.isequal({}, stdlibflags(clang.getldflags(cfg)))
+	end
+
+
+--
+-- C compilation receives no selector flag.
+--
+
+	function suite.stdlibflags_notInCFlags()
+		stl "libc++"
+		prepare()
+		test.isequal({}, stdlibflags(clang.getcflags(cfg)))
+	end
+
+
+--
+-- C projects link without the selector flag.
+--
+
+	function suite.stdlibflags_notInLdFlagsOnCProject()
+		language "C"
+		stl "libc++"
+		prepare()
+		test.isequal({}, stdlibflags(clang.getldflags(cfg)))
+	end
+
+
+--
+-- Windows receives the selector flag for C++ compilation and linking.
+--
+
+	function suite.stdlibflags_onWindows()
+		system "Windows"
+		checkstl("libc++", "-stdlib=libc++")
+	end
+
+
+--
+-- Android receives no selector flag.
+--
+
+	function suite.stdlibflags_onAndroid()
+		system "android"
+		checkignoredstl("libc++")
+	end
+
+
+--
+-- macOS receives no selector flag.
+--
+
+	function suite.stdlibflags_onMacOSX()
+		system "macosx"
+		checkignoredstl("libc++")
+	end
+
+
+--
+-- none has no selector flag.
+--
+
+	function suite.stdlibflags_onStlNone()
+		checkignoredstl("none")
+	end
+
+
+--
+-- gabi++ has no selector flag.
+--
+
+	function suite.stdlibflags_onStlGabi()
+		checkignoredstl("gabi++")
+	end
+
+
+--
+-- stlport has no selector flag.
+--
+
+	function suite.stdlibflags_onStlStlport()
+		checkignoredstl("stlport")
+	end
+
+
+--
+-- On defines the tombstone macro as 1 for C++ only on Windows.
+--
+
+	function suite.cxxflags_onStlTombstonesOn_windows()
+		system "Windows"
+		stltombstones "On"
+		prepare()
+		test.contains({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcxxflags(cfg))
+		test.excludes({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcflags(cfg))
+	end
+
+
+--
+-- Off defines the tombstone macro as 0 for C++ only on Windows.
+--
+
+	function suite.cxxflags_onStlTombstonesOff_windows()
+		system "Windows"
+		stltombstones "Off"
+		prepare()
+		test.contains({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0" }, clang.getcxxflags(cfg))
+		test.excludes({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0" }, clang.getcflags(cfg))
+	end
+
+
+--
+-- Default adds no tombstone macro on Windows.
+--
+
+	function suite.cxxflags_onStlTombstonesDefault_windows()
+		system "Windows"
+		stltombstones "Default"
+		prepare()
+		test.excludes({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1", "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On adds no tombstone macro when stl selects another library.
+--
+
+	function suite.cxxflags_onStlTombstonesOn_windowsLibcxx()
+		system "Windows"
+		stl "libc++"
+		stltombstones "On"
+		prepare()
+		test.excludes({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On adds no tombstone macro off Windows.
+--
+
+	function suite.cxxflags_onStlTombstonesOn_linux()
+		system "Linux"
+		stltombstones "On"
+		prepare()
+		test.excludes({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- A file value does not undefine the macro when the project defines none.
+--
+
+	function suite.cxxflags_onStlTombstonesOff_fileConfig()
+		system "Windows"
+		stltombstones "Default"
+		files { "main.cpp" }
+		filter "files:main.cpp"
+			stltombstones "Off"
+		prepare()
+		local node = p.project.getsourcetree(cfg.project).children["main.cpp"]
+		local filecfg = p.fileconfig.getconfig(node, cfg)
+		test.isequal({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0" }, clang.getcxxflags(filecfg))
+	end
+
+
+--
+-- A file value undefines the project macro before defining its own.
+--
+
+	function suite.cxxflags_onStlTombstonesOff_fileConfigOverridesProject()
+		system "Windows"
+		stltombstones "On"
+		files { "main.cpp" }
+		filter "files:main.cpp"
+			stltombstones "Off"
+		prepare()
+		local node = p.project.getsourcetree(cfg.project).children["main.cpp"]
+		local filecfg = p.fileconfig.getconfig(node, cfg)
+		test.isequal({ "-U_MSVC_STL_DESTRUCTOR_TOMBSTONES", "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0" }, clang.getcxxflags(filecfg))
+	end
+
+
+--
+-- A file Default only undefines the project macro.
+--
+
+	function suite.cxxflags_onStlTombstonesDefault_fileConfigOverridesProject()
+		system "Windows"
+		stltombstones "On"
+		files { "main.cpp" }
+		filter "files:main.cpp"
+			stltombstones "Default"
+		prepare()
+		local node = p.project.getsourcetree(cfg.project).children["main.cpp"]
+		local filecfg = p.fileconfig.getconfig(node, cfg)
+		test.isequal({ "-U_MSVC_STL_DESTRUCTOR_TOMBSTONES" }, clang.getcxxflags(filecfg))
+	end
+
+
+--
+-- A file value also undefines a project macro defined as 0.
+--
+
+	function suite.cxxflags_onStlTombstonesOn_fileConfigOverridesProject()
+		system "Windows"
+		stltombstones "Off"
+		files { "main.cpp" }
+		filter "files:main.cpp"
+			stltombstones "On"
+		prepare()
+		local node = p.project.getsourcetree(cfg.project).children["main.cpp"]
+		local filecfg = p.fileconfig.getconfig(node, cfg)
+		test.isequal({ "-U_MSVC_STL_DESTRUCTOR_TOMBSTONES", "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcxxflags(filecfg))
+	end
+
+
+--
+-- A file value that matches the project value does not undefine the macro.
+--
+
+	function suite.cxxflags_onStlTombstonesOn_fileConfigMatchesProject()
+		system "Windows"
+		stltombstones "On"
+		files { "main.cpp" }
+		filter "files:main.cpp"
+			stltombstones "On"
+		prepare()
+		local node = p.project.getsourcetree(cfg.project).children["main.cpp"]
+		local filecfg = p.fileconfig.getconfig(node, cfg)
+		test.isequal({ "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1" }, clang.getcxxflags(filecfg))
+	end
+
 --
 -- Check Mac OS X deployment target flags
 --
@@ -702,4 +988,341 @@ end
 		prepare()
 		test.excludes({ "-fvisibility-inlines-hidden" }, clang.getcflags(cfg))
 		test.contains({ "-fvisibility-inlines-hidden" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On emits -fPIE for executables in C and C++.
+--
+
+	function suite.cflags_onHardenAslrOn_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "On"
+		prepare()
+		test.contains({ "-fPIE" }, clang.getcflags(cfg))
+		test.contains({ "-fPIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- Off emits -fno-PIE for executables in C and C++.
+--
+
+	function suite.cflags_onHardenAslrOff_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "Off"
+		prepare()
+		test.contains({ "-fno-PIE" }, clang.getcflags(cfg))
+		test.contains({ "-fno-PIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- Default emits no PIE flags for executables in C or C++.
+--
+
+	function suite.cflags_onHardenAslrDefault_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "Default"
+		prepare()
+		test.excludes({ "-fPIE", "-fno-PIE" }, clang.getcflags(cfg))
+		test.excludes({ "-fPIE", "-fno-PIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On emits -fPIC for static libraries.
+--
+
+	function suite.cflags_onHardenAslrOn_staticLib()
+		kind "StaticLib"
+		hardenaslr "On"
+		prepare()
+		test.contains({ "-fPIC" }, clang.getcflags(cfg))
+		test.contains({ "-fPIC" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- Off adds no code model flag for static libraries.
+--
+
+	function suite.cflags_onHardenAslrOff_staticLib()
+		kind "StaticLib"
+		hardenaslr "Off"
+		prepare()
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE" }, clang.getcflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- Off leaves the pic flag alone for static libraries.
+--
+
+	function suite.cflags_onHardenAslrOff_withPicOn_staticLib()
+		kind "StaticLib"
+		hardenaslr "Off"
+		pic "On"
+		prepare()
+		test.contains({ "-fPIC" }, clang.getcflags(cfg))
+		test.contains({ "-fPIC" }, clang.getcxxflags(cfg))
+		test.excludes({ "-fPIE", "-fno-PIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On emits -fPIE and -pie linker flags for executables.
+--
+
+	function suite.ldflags_onHardenAslrOn_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "On"
+		prepare()
+		test.contains({ "-fPIE", "-pie" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- Off emits -fno-PIE and -no-pie linker flags for executables.
+--
+
+	function suite.ldflags_onHardenAslrOff_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "Off"
+		prepare()
+		test.contains({ "-fno-PIE", "-no-pie" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- Default emits no PIE linker flags for executables.
+--
+
+	function suite.ldflags_onHardenAslrDefault_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "Default"
+		prepare()
+		test.excludes({ "-pie", "-no-pie", "-fPIE", "-fno-PIE" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- On links with matching PIE code generation.
+--
+
+	function suite.ldflags_onHardenAslrOn_withPicOn_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "On"
+		pic "On"
+		prepare()
+		test.contains({ "-fPIE", "-pie" }, clang.getldflags(cfg))
+		test.excludes({ "-fPIC" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- Off ignores pic On when linking executables.
+--
+
+	function suite.ldflags_onHardenAslrOff_withPicOn_consoleApp()
+		kind "ConsoleApp"
+		hardenaslr "Off"
+		pic "On"
+		prepare()
+		test.contains({ "-fno-PIE", "-no-pie" }, clang.getldflags(cfg))
+		test.excludes({ "-fPIC" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- On emits no PIE linker flags for static libraries.
+--
+
+	function suite.ldflags_onHardenAslrOn_staticLib()
+		kind "StaticLib"
+		hardenaslr "On"
+		prepare()
+		test.excludes({ "-pie", "-no-pie" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- Shared libraries link as PIC without PIE flags.
+--
+
+	function suite.ldflags_onHardenAslrOn_sharedLib()
+		kind "SharedLib"
+		hardenaslr "On"
+		prepare()
+		test.excludes({ "-pie", "-no-pie" }, clang.getldflags(cfg))
+		test.contains({ "-fPIC", "-shared" }, clang.getldflags(cfg))
+	end
+
+
+--
+-- On ignores an explicit pic Off.
+--
+
+	function suite.cflags_onHardenAslrOn_withPicOff()
+		kind "ConsoleApp"
+		hardenaslr "On"
+		pic "Off"
+		prepare()
+		test.contains({ "-fPIE" }, clang.getcflags(cfg))
+		test.contains({ "-fPIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- Systems without a mapping add no ASLR flags.
+--
+
+	function suite.cflags_onHardenAslrOn_nonLinux()
+		system "MacOSX"
+		kind "ConsoleApp"
+		hardenaslr "On"
+		prepare()
+		for _, getflags in ipairs({ clang.getcflags, clang.getcxxflags, clang.getldflags }) do
+			test.excludes({ "-fPIE", "-fPIC", "-pie" }, getflags(cfg))
+		end
+	end
+
+	local function checkWindowsAslr(projectKind, imageArchitecture, value, flag)
+		system "Windows"
+		architecture(imageArchitecture)
+		toolset "clang"
+		kind(projectKind)
+		hardenaslr(value)
+		prepare()
+		test.contains({ flag }, clang.getldflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE", "-pie", "-no-pie", "-Wl,--dynamicbase" }, clang.getldflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE", "-Xlinker /DYNAMICBASE", "-Xlinker /DYNAMICBASE:NO" }, clang.getcflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE", "-Xlinker /DYNAMICBASE", "-Xlinker /DYNAMICBASE:NO" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On uses the MSVC linker dialect for Windows executables.
+--
+
+	function suite.ldflags_onHardenAslrOn_windowsConsoleApp()
+		checkWindowsAslr("ConsoleApp", "x86", "On", "-Xlinker /DYNAMICBASE")
+	end
+
+
+--
+-- Off uses the MSVC linker dialect for Windows executables.
+--
+
+	function suite.ldflags_onHardenAslrOff_windowsConsoleApp()
+		checkWindowsAslr("ConsoleApp", "x86", "Off", "-Xlinker /DYNAMICBASE:NO")
+	end
+
+
+--
+-- On uses the MSVC linker dialect for Windows DLLs.
+--
+
+	function suite.ldflags_onHardenAslrOn_windowsSharedLib()
+		checkWindowsAslr("SharedLib", "x86_64", "On", "-Xlinker /DYNAMICBASE")
+	end
+
+
+--
+-- Off uses the MSVC linker dialect for Windows DLLs.
+--
+
+	function suite.ldflags_onHardenAslrOff_windowsSharedLib()
+		checkWindowsAslr("SharedLib", "x86_64", "Off", "-Xlinker /DYNAMICBASE:NO")
+	end
+
+	local function checkWindowsAslrOmitted(projectKind, value)
+		system "Windows"
+		toolset "clang"
+		kind(projectKind)
+		hardenaslr(value)
+		prepare()
+		test.excludes({ "-Xlinker /DYNAMICBASE", "-Xlinker /DYNAMICBASE:NO", "-fPIC", "-fPIE", "-fno-PIE", "-pie", "-no-pie" }, clang.getldflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE" }, clang.getcflags(cfg))
+		test.excludes({ "-fPIC", "-fPIE", "-fno-PIE" }, clang.getcxxflags(cfg))
+	end
+
+
+--
+-- On adds no ASLR override for Windows archives.
+--
+
+	function suite.ldflags_onHardenAslrOn_windowsStaticLib()
+		checkWindowsAslrOmitted("StaticLib", "On")
+	end
+
+
+--
+-- Off adds no ASLR override for Windows archives.
+--
+
+	function suite.ldflags_onHardenAslrOff_windowsStaticLib()
+		checkWindowsAslrOmitted("StaticLib", "Off")
+	end
+
+
+--
+-- Default adds no ASLR override for Windows executables.
+--
+
+	function suite.ldflags_onHardenAslrDefault_windowsConsoleApp()
+		checkWindowsAslrOmitted("ConsoleApp", "Default")
+	end
+
+	local function aslrCodeFlags(flags)
+		local selected = {}
+		for _, flag in ipairs(flags) do
+			if flag == "-fPIC" or flag == "-fPIE" or flag == "-fno-PIE" then
+				table.insert(selected, flag)
+			end
+		end
+		return selected
+	end
+
+
+--
+-- ASLR On leaves the pic flag in place after its own.
+--
+
+	function suite.hardenAslr_onKeepsPicFlag()
+		hardenaslr "On"
+		pic "On"
+		prepare()
+		test.isequal({ "-fPIE", "-fPIC" }, aslrCodeFlags(clang.getcflags(cfg)))
+		test.isequal({ "-fPIE", "-fPIC" }, aslrCodeFlags(clang.getcxxflags(cfg)))
+		test.isequal({ "-fPIE" }, aslrCodeFlags(clang.getldflags(cfg)))
+	end
+
+
+--
+-- ASLR Off leaves the pic flag in place after its own.
+--
+
+	function suite.hardenAslr_offKeepsPicFlag()
+		hardenaslr "Off"
+		pic "On"
+		prepare()
+		test.isequal({ "-fno-PIE", "-fPIC" }, aslrCodeFlags(clang.getcflags(cfg)))
+		test.isequal({ "-fno-PIE", "-fPIC" }, aslrCodeFlags(clang.getcxxflags(cfg)))
+		test.isequal({ "-fno-PIE" }, aslrCodeFlags(clang.getldflags(cfg)))
+	end
+
+
+--
+-- ASLR On keeps shared libraries position independent.
+--
+
+	function suite.cflags_onHardenAslrOn_sharedLib()
+		kind "SharedLib"
+		hardenaslr "On"
+		prepare()
+		test.contains({ "-fPIC" }, clang.getcflags(cfg))
+		test.contains({ "-fPIC" }, clang.getcxxflags(cfg))
+		test.excludes({ "-fPIE", "-fno-PIE" }, clang.getcxxflags(cfg))
 	end

@@ -61,6 +61,7 @@
 		optimize = gcc.shared.optimize,
 		pic = gcc.shared.pic,
 		hardenstack = gcc.shared.hardenstack,
+		hardenaslr = gcc.shared.hardenaslr,
 		vectorextensions = gcc.shared.vectorextensions,
 		isaextensions = gcc.shared.isaextensions,
 		warnings = gcc.shared.warnings,
@@ -169,6 +170,19 @@
 --
 
 	clang.cxxflags = table.merge(gcc.cxxflags, {
+		stltombstones = function(cfg)
+			local prjcfg, filecfg = config.normalize(cfg)
+			if prjcfg.system == p.WINDOWS and not prjcfg.stl then
+				local inherited = prjcfg.stltombstones
+				local overrides = filecfg and (inherited == p.ON or inherited == p.OFF) and filecfg.stltombstones ~= inherited
+				local undefine = iif(overrides, { "-U_MSVC_STL_DESTRUCTOR_TOMBSTONES" }, {})
+				return {
+					Default = undefine,
+					Off = table.join(undefine, "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=0"),
+					On = table.join(undefine, "-D_MSVC_STL_DESTRUCTOR_TOMBSTONES=1"),
+				}
+			end
+		end,
 	})
 
 	function clang.getcxxflags(cfg)
@@ -309,6 +323,19 @@
 			All = "-Wl,--fatal-warnings",
 		},
 		linktimeoptimization = clang.shared.linktimeoptimization,
+		hardenaslr = function(cfg)
+			local prjcfg = config.normalize(cfg)
+			if prjcfg.system == p.WINDOWS then
+				if prjcfg.kind ~= p.STATICLIB then
+					return {
+						On = "-Xlinker /DYNAMICBASE",
+						Off = "-Xlinker /DYNAMICBASE:NO",
+					}
+				end
+				return nil
+			end
+			return gcc.ldflags.hardenaslr(cfg)
+		end,
 		kind = {
 			SharedLib = function(cfg)
 				local r = { clang.getsharedlibarg(cfg) }
@@ -336,6 +363,7 @@
 		sanitize = table.merge(gcc.ldflags.sanitize, {
 			Fuzzer = "-fsanitize=fuzzer",
 		}),
+		stl = gcc.ldflags.stl,
 		system = {
 			wii = "$(MACHDEP)",
 		}
